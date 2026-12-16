@@ -24,13 +24,14 @@ export async function getAccountActivity(): Promise<AccountActivity | null> {
 
   const supabase = await createClient();
   const recent = { ascending: false } as const;
-  const [liked, reposted, bookmarked, following, topics, likedComments, people, settings, unread] =
+  const [liked, reposted, bookmarked, following, topics, reducedTopics, likedComments, people, settings, unread] =
     await Promise.all([
       supabase.from("likes").select("id:article_id, at:created_at").order("created_at", recent).limit(LIST_LIMIT),
       supabase.from("reposts").select("id:article_id, at:created_at").order("created_at", recent).limit(LIST_LIMIT),
       supabase.from("bookmarks").select("id:article_id, at:created_at").order("created_at", recent).limit(LIST_LIMIT),
       supabase.from("follows").select("id:source_id, at:created_at").order("created_at", recent).limit(LIST_LIMIT),
       supabase.from("topic_follows").select("id:category, at:created_at").order("created_at", recent),
+      supabase.from("reduced_topics").select("id:category, at:created_at").order("created_at", recent),
       supabase
         .from("comment_likes")
         .select("id:comment_id, at:created_at")
@@ -51,6 +52,7 @@ export async function getAccountActivity(): Promise<AccountActivity | null> {
     bookmarked,
     following,
     topics,
+    reducedTopics,
     likedComments,
     people,
   };
@@ -69,6 +71,7 @@ export async function getAccountActivity(): Promise<AccountActivity | null> {
       bookmarked: bookmarked.data ?? [],
       following: following.data ?? [],
       topics: topics.data ?? [],
+      reducedTopics: reducedTopics.data ?? [],
       likedComments: likedComments.data ?? [],
       people: people.data ?? [],
     },

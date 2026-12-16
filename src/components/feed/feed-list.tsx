@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowUp } from "lucide-react";
-import { use, useCallback, useEffect, useState, type ReactNode } from "react";
+import { ArrowUp, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PagedListFooter, usePagedList, type Page } from "@/components/ui/paged-list";
 import { ArticleSkeleton, FeedSkeleton } from "@/components/ui/skeleton";
 import { feedParams, isLiveFeed, newestPublishedAt, type FeedPage, type FeedSpec } from "@/lib/feeds";
@@ -21,22 +22,33 @@ const NEW_STORIES_POLL_MS = 60_000;
 
 function feedQuery(feed: FeedSpec): URLSearchParams {
   const params = feedParams(feed);
-  if (demo) {
-    // Demo mode keeps follows and reading history in this browser, so the server needs to be told.
-    const { following, topics } = getEngagement();
-    params.set("sources", following.join(","));
-    params.set("topics", topics.join(","));
-    if (feed.kind === "for-you" && getSettings().personalizeFeed) params.set("read", readHistory().join(","));
-  }
+  if (demo && feed.kind === "following") params.set("sources", getEngagement().following.join(","));
   return params;
 }
 
+function demoActivity() {
+  const { topics, reducedTopics, liked, bookmarked, reposted } = getEngagement();
+  const body = new URLSearchParams({ topics: topics.join(","), reducedTopics: reducedTopics.join(",") });
+  if (getSettings().personalizeFeed) {
+    const read = readHistory();
+    const engaged = new Set([...liked, ...bookmarked, ...reposted]);
+    body.set("read", read.join(","));
+    body.set("engaged", read.filter((id) => engaged.has(id)).join(","));
+  }
+  return body;
+}
+
 /** `fresh` skips the server's cache, for the first page after new stories came in. */
-async function fetchPage(feed: FeedSpec, cursor: string | null, fresh = false): Promise<Page<Article>> {
+async function fetchPage(
+  feed: FeedSpec,
+  cursor: string | null,
+  fresh: boolean,
+  body?: URLSearchParams,
+): Promise<Page<Article>> {
   const params = feedQuery(feed);
   if (cursor) params.set("cursor", cursor);
   if (fresh) params.set("fresh", "1");
-  const response = await fetch(`/api/feed?${params}`);
+  const response = await fetch(`/api/feed?${params}`, body ? { method: "POST", body } : undefined);
   if (!response.ok) throw new Error(`Couldn't load the feed: HTTP ${response.status}`);
   const page = (await response.json()) as FeedPage;
   return { items: page.articles, next: page.next };
@@ -59,24 +71,56 @@ export interface FeedListProps {
  */
 export function FeedList({ feed: initialFeed, initial, empty, end }: FeedListProps) {
   const [feed] = useState(initialFeed);
-  const load = useCallback((cursor: string | null) => fetchPage(feed, cursor), [feed]);
+  // Keep the same interests across pages even if the reader opens a story and returns.
+  const snapshot = useRef<URLSearchParams | undefined>(undefined);
+  const load = useCallback(async (cursor: string | null, fresh = false) => {
+    let body: URLSearchParams | undefined;
+    if (demo && feed.kind === "for-you") {
+      body = cursor && snapshot.current ? snapshot.current : demoActivity();
+    }
+    const page = await fetchPage(feed, cursor, fresh, body);
+    if (!cursor) snapshot.current = body;
+    return page;
+  }, [feed]);
   const list = usePagedList(load, initial && { items: initial.articles, next: initial.next });
   const since = isLiveFeed(feed) && !demo ? newestPublishedAt(list.items) : null;
   const newStories = useNewStoryCount(feed, since);
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function refresh() {
+    setRefreshing(true);
+    const loaded = await list.reload(() => load(null, true));
+    setRefreshing(false);
+    if (!loaded) toast("Couldn't refresh stories. Try again.");
+    else if (feed.kind === "for-you") toast("For you updated");
+  }
 
   if (list.next === undefined && !list.failed) return <FeedSkeleton count={3} />;
   if (list.items.length === 0 && list.next === null) return empty;
 
   return (
     <div>
+      {feed.kind === "for-you" && list.items.length > 0 ? (
+        <div className="flex items-center justify-between px-4 pb-2 text-[13px] font-medium text-muted md:px-0">
+          <Link href="/settings#feed" className="py-2 hover:text-foreground">Feed settings</Link>
+          <button
+            type="button"
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 py-2 text-accent hover:underline disabled:opacity-60"
+            onClick={refresh}
+          >
+            <RefreshCw className={refreshing ? "size-3.5 animate-spin" : "size-3.5"} />
+            {refreshing ? "Refreshing…" : "Refresh For you"}
+          </button>
+        </div>
+      ) : null}
       {list.items.length > 0 ? <ArticleList articles={list.items} /> : null}
       {newStories > 0 ? (
         <NewStoriesButton
           count={newStories}
           onClick={async () => {
             window.scrollTo({ top: 0, behavior: "smooth" });
-            const loaded = await list.reload(() => fetchPage(feed, null, true));
-            if (!loaded) toast("Couldn't load the new stories. Try again.");
+            await refresh();
           }}
         />
       ) : null}

@@ -52,10 +52,10 @@ if (target === "supabase") {
 // What the build in .next was made for, so --no-build can't test the wrong target or database.
 const marker = resolve(root, ".next/e2e-target");
 if (build) {
-  run("npx", ["next", "build"], env);
+  run(process.execPath, ["node_modules/next/dist/bin/next", "build"], env);
   writeFileSync(marker, buildFor);
 } else if (!existsSync(marker) || readFileSync(marker, "utf8") !== buildFor) {
   console.error(`The last build wasn't made for this ${target === "demo" ? "target" : "database"}. Run this again without --no-build.`);
   process.exit(1);
 }
-run("npx", ["playwright", "test", ...playwrightArgs], env);
+run(process.execPath, ["node_modules/playwright/cli.js", "test", ...playwrightArgs], env);

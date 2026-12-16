@@ -25,8 +25,11 @@ export function run(command, commandArgs, env = process.env) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+// Invoke the installed CLI directly. Windows can't spawn the npx.cmd shim.
+const supabaseCli = resolve(root, "node_modules/supabase/dist/supabase.js");
+
 function supabase(commandArgs) {
-  return execFileSync("npx", ["supabase", ...commandArgs], {
+  return execFileSync(process.execPath, [supabaseCli, ...commandArgs], {
     cwd: root,
     env: { ...process.env, ...supabaseEnv },
     encoding: "utf8",
@@ -99,7 +102,7 @@ export async function startStack() {
   let status = stackStatus();
   if (!status) {
     console.log("Starting the local Supabase stack…");
-    run("npx", ["supabase", "start", "-x", unusedServices], { ...process.env, ...supabaseEnv });
+    run(process.execPath, [supabaseCli, "start", "-x", unusedServices], { ...process.env, ...supabaseEnv });
     status = stackStatus();
   }
   if (!status || !(await servesHttps(status.API_URL))) {

@@ -12,6 +12,7 @@ async function embedStories(request: APIRequestContext) {
 interface FeedStory {
   slug: string;
   coverage: unknown;
+  recommendation: string;
 }
 
 /** Every story in "For you", in order, as whoever `request` is signed in as sees it. */
@@ -68,6 +69,7 @@ test("For you learns from the stories a reader opens, until they turn it off or 
   await open(reader.page, `/article/${read}`);
   await expect.poll(historyRows).toBe(1);
   expect(await readBelowNext()).toBe(true);
+  expect((await forYou(reader.page.request)).find((story) => story.slug === read)?.recommendation).toBe("read");
 
   const personalized = async () =>
     (await admin.from("user_settings").select("personalize_feed").eq("user_id", reader.id).maybeSingle()).data
@@ -75,7 +77,14 @@ test("For you learns from the stories a reader opens, until they turn it off or 
   await open(reader.page, "/settings");
   await setSwitch(reader.page, "Learn from what you read", false, personalized);
   expect(await readBelowNext()).toBe(false);
+  const recorded = reader.page.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url().includes(`/article/${next}`),
+  );
+  await open(reader.page, `/article/${next}`);
+  await recorded;
+  expect(await historyRows()).toBe(1);
 
+  await open(reader.page, "/settings");
   await setSwitch(reader.page, "Learn from what you read", true, personalized);
   expect(await readBelowNext()).toBe(true);
 
@@ -83,4 +92,7 @@ test("For you learns from the stories a reader opens, until they turn it off or 
   await expect(reader.page.getByText("Reading history cleared")).toBeVisible();
   expect(await historyRows()).toBe(0);
   expect(await readBelowNext()).toBe(false);
+  // The browser has counted this view today. History should still resume.
+  await open(reader.page, `/article/${read}`);
+  await expect.poll(historyRows).toBe(1);
 });
