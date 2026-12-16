@@ -300,6 +300,7 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["topic_follows"]["Insert"]>;
         Relationships: [];
       };
+      reduced_topics: Database["public"]["Tables"]["topic_follows"];
       user_settings: {
         Row: {
           user_id: string;
@@ -469,7 +470,7 @@ export type Database = {
         Returns: undefined;
       };
       record_article_view: {
-        Args: { article_id: string };
+        Args: { article_id: string; count_view?: boolean };
         Returns: undefined;
       };
       // The feed functions return a JSON array of articles rows with "source" and "cluster" embedded.

@@ -1,11 +1,14 @@
-import { Layers, Zap } from "lucide-react";
+import { ChevronDown, Layers, Sparkles, Zap } from "lucide-react";
 import Link from "next/link";
+import { ReduceTopicButton } from "@/components/topics/reduce-topic-button";
+import { TopicFollowButton } from "@/components/topics/topic-follow-button";
 import { SourceAvatar } from "@/components/ui/avatar";
 import { TimeAgo } from "@/components/ui/time-ago";
 import { VerifiedBadge } from "@/components/ui/verified-badge";
 import { categoryName } from "@/lib/categories";
 import { coverageLabel } from "@/lib/coverage";
-import type { Article } from "@/lib/types";
+import { useToggle } from "@/lib/store/engagement";
+import type { Article, Recommendation } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ArticleActions } from "./article-actions";
 import { ArticleMedia } from "./article-media";
@@ -88,9 +91,43 @@ export function ArticleCard({
             <Layers className="size-3.5" /> Full coverage · {coverageLabel(article.coverage)}
           </Link>
         ) : null}
+        {article.recommendation ? <WhyThisStory article={article} reason={article.recommendation} /> : null}
       </div>
 
       <ArticleActions article={article} className="relative mt-3 border-t border-border px-2 py-1.5 sm:px-3" />
     </article>
+  );
+}
+
+function WhyThisStory({ article, reason }: { article: Article; reason: Recommendation }) {
+  const topic = categoryName(article.category);
+  const [reduced] = useToggle("reducedTopics", article.category);
+  const explanation = {
+    reduced: `You asked for fewer ${topic} stories. They appear lower in Top stories.`,
+    read: "You’ve already opened this story or another report on the same event, so it moved down your feed.",
+    topic: `You’ve been reading about ${topic}. Recent reads count more.`,
+    source: `You’ve recently read stories from ${article.source.name}.`,
+    tag: "This story shares a tag with something you recently read.",
+    similar: "This story covers subjects similar to your recent reads.",
+    followed: `You follow ${topic}, so stories in this topic get a boost.`,
+    recent: "This story was ranked by when it was published, reader activity and coverage by other publishers.",
+  }[reason];
+  return (
+    <details className="group/why relative mt-2">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 py-2 text-[13px] font-medium text-muted hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <Sparkles className="size-3.5 text-accent" />
+        Why this story?
+        <ChevronDown className="size-3.5 group-open/why:rotate-180" />
+      </summary>
+      <div className="mt-1 rounded-xl bg-elevated p-3 text-[14px] leading-5">
+        <p>{explanation}</p>
+        <p className="mt-3 border-t border-border pt-3 font-semibold">{topic}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {!reduced ? <TopicFollowButton slug={article.category} /> : null}
+          <ReduceTopicButton slug={article.category} />
+        </div>
+        <p className="mt-2 text-[12px] text-muted">Refresh For you to apply changes to Top stories.</p>
+      </div>
+    </details>
   );
 }

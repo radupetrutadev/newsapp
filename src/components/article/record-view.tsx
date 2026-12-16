@@ -3,6 +3,7 @@
 import { startTransition, useEffect } from "react";
 import { recordView } from "@/lib/actions/activity";
 import { rememberRead } from "@/lib/store/history";
+import { getSettings } from "@/lib/store/settings";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 const STORAGE_KEY = "pulse:views:v1";
@@ -15,7 +16,7 @@ const STORAGE_KEY = "pulse:views:v1";
 export function RecordView({ articleId }: { articleId: string }) {
   useEffect(() => {
     if (!isSupabaseConfigured()) {
-      rememberRead(articleId);
+      if (getSettings().personalizeFeed) rememberRead(articleId);
       return;
     }
 
@@ -27,7 +28,11 @@ export function RecordView({ articleId }: { articleId: string }) {
     } catch {
       // Unreadable storage: count the view anyway.
     }
-    if (seen[articleId] === today) return;
+    // A repeat may be the first read after sign-in, clearing or resuming history.
+    if (seen[articleId] === today) {
+      startTransition(() => recordView(articleId, false));
+      return;
+    }
 
     // Only today's entries matter, so drop the rest to keep the record small.
     const next = Object.fromEntries(Object.entries(seen).filter(([, day]) => day === today));
@@ -37,7 +42,7 @@ export function RecordView({ articleId }: { articleId: string }) {
     } catch {
       // Storage can be unavailable (private mode, quota).
     }
-    startTransition(() => recordView(articleId));
+    startTransition(() => recordView(articleId, true));
   }, [articleId]);
 
   return null;

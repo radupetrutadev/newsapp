@@ -5,6 +5,7 @@ import { saveSettings } from "@/lib/actions/activity";
 import type { AccountActivity } from "@/lib/activity";
 import { defaultSettings, type Settings } from "@/lib/settings";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { invalidateRecommendations } from "./history";
 import { createPersistentStore } from "./persistent-store";
 import { toast } from "./toast";
 
@@ -83,6 +84,7 @@ function save(changes: Partial<Settings>) {
   }
   if (!account) {
     local.setState((current) => ({ ...current, ...changes }));
+    if ("personalizeFeed" in changes) invalidateRecommendations();
     return;
   }
 
@@ -90,6 +92,7 @@ function save(changes: Partial<Settings>) {
   setAccount({ userId, settings: { ...previous, ...changes } });
   startTransition(async () => {
     const result = await saveSettings(changes);
+    if (result.ok && "personalizeFeed" in changes) invalidateRecommendations();
     if (result.ok || account?.userId !== userId) return;
     // Put back only the values nothing else has changed since.
     const current = account.settings;

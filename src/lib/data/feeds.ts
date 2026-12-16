@@ -1,9 +1,8 @@
 import { cacheLife, cacheTag } from "next/cache";
 import { isUuid } from "@/lib/activity";
 import { categoryName } from "@/lib/categories";
-import { onePerEvent } from "@/lib/coverage";
 import { isLiveFeed, type FeedPage, type FeedSpec } from "@/lib/feeds";
-import { readingHistory, storyRank } from "@/lib/ranking";
+import { rankForYou, readingHistory } from "@/lib/ranking";
 import { embed, embeddingConfig, normalizeQuery, toVector } from "@/lib/search/openai";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient, createPublicClient } from "@/lib/supabase/server";
@@ -34,6 +33,8 @@ export interface LocalLists {
   topics: string[];
   /** Newest first; empty when they turned personalization off. */
   read?: string[];
+  engaged?: string[];
+  reducedTopics?: string[];
 }
 
 /**
@@ -46,7 +47,10 @@ export async function getFeedPage(
   local: LocalLists = { sources: [], topics: [] },
   { fresh = false }: { fresh?: boolean } = {},
 ): Promise<FeedPage> {
-  if (!isSupabaseConfigured()) return demoPage(feed, decodeCursor(cursor, isOffsetCursor), local);
+  if (!isSupabaseConfigured()) {
+    const page = feed.kind === "for-you" ? demoPage : cachedDemoPage;
+    return page(feed, decodeCursor(cursor, isOffsetCursor), local);
+  }
   const uncached = fresh && cursor === null;
 
   switch (feed.kind) {
@@ -350,11 +354,14 @@ async function queryEmbedding(query: string): Promise<string | null> {
 // Demo mode: the same feeds over the mock stories. Every page is an offset into
 // the list, which stays in the same order while the mock feed is cached.
 
-async function demoPage(feed: FeedSpec, cursor: OffsetCursor | null, local: LocalLists): Promise<FeedPage> {
+async function cachedDemoPage(feed: FeedSpec, cursor: OffsetCursor | null, local: LocalLists): Promise<FeedPage> {
   "use cache";
   cacheLife("minutes");
   cacheTag("articles");
+  return demoPage(feed, cursor, local);
+}
 
+async function demoPage(feed: FeedSpec, cursor: OffsetCursor | null, local: LocalLists): Promise<FeedPage> {
   const asOf = cursor?.asOf ?? new Date().toISOString();
   const offset = cursor?.offset ?? 0;
   const stories = await getMockFeed();
@@ -365,14 +372,8 @@ async function demoPage(feed: FeedSpec, cursor: OffsetCursor | null, local: Loca
   switch (feed.kind) {
     case "for-you": {
       // Ranked, with only the best-ranked story of each event, like public.for_you_feed.
-      const at = Date.parse(asOf);
-      const history = local.read?.length ? readingHistory(local.read, stories) : undefined;
-      list = onePerEvent(
-        inCategory(feed.category)
-          .map((article) => ({ article, rank: storyRank(article, at, local.topics, history) }))
-          .sort((a, b) => b.rank - a.rank)
-          .map(({ article }) => article),
-      );
+      const history = local.read?.length ? readingHistory(local.read, stories, local.engaged) : undefined;
+      list = rankForYou(inCategory(feed.category), Date.parse(asOf), local.topics, history, !feed.category, local.reducedTopics);
       break;
     }
     case "following":

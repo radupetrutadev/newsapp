@@ -46,6 +46,7 @@ const emptyLists: Lists = {
   bookmarked: [],
   following: [],
   topics: [],
+  reducedTopics: [],
   likedComments: [],
   people: [],
 };
@@ -140,6 +141,7 @@ const signInPrompts: Record<EngagementList, string> = {
   bookmarked: "Sign in to bookmark stories",
   following: "Sign in to follow sources",
   topics: "Sign in to follow topics",
+  reducedTopics: "Sign in to tune your feed",
   likedComments: "Sign in to like replies",
   people: "Sign in to follow people",
 };

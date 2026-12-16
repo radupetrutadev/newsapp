@@ -28,7 +28,7 @@ export function BreakingBanner({ article }: { article: Article }) {
           <span className="line-clamp-2 font-display text-[16px] leading-5 font-semibold">{article.title}</span>
           <span className="mt-1 block text-[12px] text-muted">
             {article.source.name} · <TimeAgo iso={article.publishedAt} />
-            {article.stats.views > 0 ? ` · ${formatCount(article.stats.views)} reading now` : null}
+            {article.stats.views > 0 ? ` · ${formatCount(article.stats.views)} ${article.stats.views === 1 ? "view" : "views"}` : null}
           </span>
         </span>
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-white/[0.06] transition-colors group-hover:bg-live group-hover:text-white">

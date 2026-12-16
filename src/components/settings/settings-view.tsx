@@ -16,13 +16,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { startTransition } from "react";
+import { ReduceTopicButton } from "@/components/topics/reduce-topic-button";
 import { buttonClasses } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { clearReadingHistory } from "@/lib/actions/activity";
+import { categories } from "@/lib/categories";
 import { PushSetting } from "./push-setting";
 import { SettingsRow, SettingsSection } from "./settings-primitives";
-import { resetEngagement, useEngagementStatus } from "@/lib/store/engagement";
-import { clearLocalHistory } from "@/lib/store/history";
+import { resetEngagement, useEngagement, useEngagementStatus } from "@/lib/store/engagement";
+import { clearLocalHistory, invalidateRecommendations } from "@/lib/store/history";
 import { resetSettings, updateSetting, useSettings, type Settings } from "@/lib/store/settings";
 import { toast } from "@/lib/store/toast";
 
@@ -62,7 +64,7 @@ const feedRows: ToggleRow[] = [
     key: "personalizeFeed",
     icon: History,
     title: "Learn from what you read",
-    description: "Rank For you by the stories you open, so stories like them come first and ones you've read move down.",
+    description: "For you learns from recent reads, especially stories you like, save or repost. Turn this off to pause saving and using reading history.",
   },
 ];
 
@@ -115,13 +117,25 @@ function Toggles({ rows }: { rows: ToggleRow[] }) {
 export function SettingsView() {
   // Signed out, no reading history is kept to learn from.
   const signedOut = useEngagementStatus() === "signed-out";
+  const { reducedTopics } = useEngagement();
   const rows = signedOut ? feedRows.filter((row) => row.key !== "personalizeFeed") : feedRows;
 
   return (
     <>
-      <SettingsSection title="Your feed" description="Choose what shows up as you scroll.">
+      <SettingsSection id="feed" title="Your feed" description="Choose what shows up as you scroll.">
         <Toggles rows={rows} />
         <ClearHistoryRow />
+        {reducedTopics.length > 0 ? (
+          <div className="px-4 py-4">
+            <p className="font-semibold">Topics you see less often</p>
+            <p className="mt-1 text-[13px] text-muted">Only Top stories changes. Your follows stay the same.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {categories.filter(({ slug }) => reducedTopics.includes(slug)).map(({ slug }) => (
+                <ReduceTopicButton key={slug} slug={slug} />
+              ))}
+            </div>
+          </div>
+        ) : null}
       </SettingsSection>
 
       <SettingsSection
@@ -169,6 +183,7 @@ function ClearHistoryRow() {
             }
             startTransition(async () => {
               const result = await clearReadingHistory();
+              if (result.ok) invalidateRecommendations();
               toast(result.ok ? "Reading history cleared" : result.error);
             });
           }}
@@ -196,7 +211,7 @@ function ResetSection() {
           onAccount
             ? "Restore the default feed and notification settings on your account."
             : demo
-              ? "Restore default settings and clear likes, reposts, bookmarks and follows saved in this browser."
+              ? "Restore default settings and clear reading history, likes, reposts, bookmarks and follows in this browser."
               : "Restore the default settings in this browser."
         }
         control={
@@ -208,7 +223,10 @@ function ResetSection() {
                 : "Reset all preferences on this device?";
               if (!window.confirm(question)) return;
               resetSettings();
-              if (demo) resetEngagement();
+              if (demo) {
+                resetEngagement();
+                clearLocalHistory();
+              }
               toast(onAccount ? "Settings reset" : "Preferences reset");
             }}
             className={buttonClasses({ variant: "danger", size: "sm", className: "shrink-0" })}

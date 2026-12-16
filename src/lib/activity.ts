@@ -3,7 +3,7 @@ import type { Settings } from "@/lib/settings";
 /*
  * Reader activity shared by the server (actions, loading) and the client
  * store. Every list holds ids: articles for liked/reposted/bookmarked,
- * sources for following, category slugs for topics, comments for
+ * sources for following, category slugs for topics and reducedTopics, comments for
  * likedComments and readers for people.
  */
 
@@ -13,6 +13,7 @@ export type EngagementList =
   | "bookmarked"
   | "following"
   | "topics"
+  | "reducedTopics"
   | "likedComments"
   | "people";
 
@@ -22,6 +23,7 @@ export const engagementLists: EngagementList[] = [
   "bookmarked",
   "following",
   "topics",
+  "reducedTopics",
   "likedComments",
   "people",
 ];

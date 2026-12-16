@@ -12,6 +12,7 @@ export const ARTICLE_SELECT = `
 `;
 
 export type ArticleRow = Omit<Row<"articles">, "search_vector" | "embedding"> & {
+  recommendation?: Article["recommendation"];
   source: Row<"sources"> | null;
   cluster: Pick<Row<"story_clusters">, "articles_count" | "sources_count"> | null;
 };
@@ -53,6 +54,7 @@ export function mapSource(row: Row<"sources">, countedAt: string): Source {
 export function mapArticle(row: ArticleRow, countedAt: string): Article {
   if (!row.source) throw new Error(`Article ${row.id} has no source`);
   return {
+    recommendation: row.recommendation,
     id: row.id,
     slug: row.slug,
     source: mapSource(row.source, countedAt),
