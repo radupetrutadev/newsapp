@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evaluate News Quality"
+  short_description: "Check Pulse quality and choose fixes for regressions"
+  default_prompt: "Use $evaluate-news-quality to check story clustering and search relevance in Pulse and, if quality drops, show me options and wait for my choice before making changes."
