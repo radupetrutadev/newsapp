@@ -11,12 +11,24 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
  * first page, after the reader asked for new stories.
  */
 export async function GET(request: NextRequest) {
+  return serveFeed(request);
+}
+
+/** Keep demo reading and engagement IDs out of request URLs. */
+export async function POST(request: NextRequest) {
+  if (isSupabaseConfigured() || request.nextUrl.searchParams.get("feed") !== "for-you") {
+    return Response.json({ error: "Unknown feed." }, { status: 400 });
+  }
+  return serveFeed(request, new URLSearchParams(await request.text()));
+}
+
+async function serveFeed(request: NextRequest, activity?: URLSearchParams) {
   const params = request.nextUrl.searchParams;
   const feed = parseFeedParams(params);
   if (!feed) return Response.json({ error: "Unknown feed." }, { status: 400 });
 
   try {
-    const page = await getFeedPage(feed, params.get("cursor"), localLists(params), {
+    const page = await getFeedPage(feed, params.get("cursor"), localLists(activity ?? params), {
       fresh: params.get("fresh") === "1",
     });
     // "For you" and "Following" depend on who's asking.
@@ -34,5 +46,11 @@ export async function GET(request: NextRequest) {
 function localLists(params: URLSearchParams): LocalLists | undefined {
   if (isSupabaseConfigured()) return undefined;
   const list = (name: string, limit = 100) => (params.get(name) ?? "").split(",").filter(Boolean).slice(0, limit);
-  return { sources: list("sources"), topics: list("topics"), read: list("read", HISTORY_SIZE) };
+  return {
+    sources: list("sources"),
+    topics: list("topics"),
+    reducedTopics: list("reducedTopics"),
+    read: list("read", HISTORY_SIZE),
+    engaged: list("engaged", HISTORY_SIZE),
+  };
 }

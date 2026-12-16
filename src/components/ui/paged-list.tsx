@@ -87,6 +87,8 @@ export function usePagedList<T extends { id: string }>(
         return true;
       } catch (error) {
         console.error(error);
+        // A superseded loadMore will no longer clear its loading flag.
+        if (started === generation.current) setState((current) => ({ ...current, loading: false }));
         return false;
       } finally {
         if (started === generation.current) busy.current = false;

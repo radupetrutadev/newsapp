@@ -46,7 +46,11 @@ export interface Coverage {
   sources: number;
 }
 
+export type Recommendation = "read" | "topic" | "source" | "tag" | "similar" | "followed" | "recent" | "reduced";
+
 export interface Article {
+  /** One reason for this placement, only on the For you feed. */
+  recommendation?: Recommendation;
   id: string;
   slug: string;
   source: Source;

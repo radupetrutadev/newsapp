@@ -12,6 +12,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { categoryName } from "@/lib/categories";
 import type { FeedPage } from "@/lib/feeds";
 import { useEngagement } from "@/lib/store/engagement";
+import { useRecommendationRevision } from "@/lib/store/history";
 import { useNow } from "@/lib/store/now";
 import { useSettings } from "@/lib/store/settings";
 import type { Article } from "@/lib/types";
@@ -47,9 +48,10 @@ export function FeedView({
   const [category, setCategory] = useState<CategoryFilter>("all");
   const { following } = useEngagement();
   const { showBreakingBanner } = useSettings();
+  const revision = useRecommendationRevision();
 
   // Each tab and topic is its own feed; a new key starts it from the top.
-  const key = `${tab}:${category}`;
+  const key = `${tab}:${category}:${tab === "for-you" ? revision : 0}`;
   const list: Omit<FeedListProps, "initial"> = {
     feed: { kind: tab, category: category === "all" ? null : category },
     empty:
@@ -86,7 +88,7 @@ export function FeedView({
       </div>
     ),
   };
-  const showFirstPage = tab === "for-you" && category === "all" && firstPage;
+  const showFirstPage = tab === "for-you" && category === "all" && revision === 0 && firstPage;
 
   return (
     <>

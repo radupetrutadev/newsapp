@@ -71,13 +71,15 @@ export async function setActivity(
         : await supabase.from("follows").delete().eq("user_id", userId).eq("source_id", id);
       return done(error, list);
     }
-    case "topics": {
+    case "topics":
+    case "reducedTopics": {
       if (!getCategory(id)) return INVALID;
+      const table = list === "topics" ? "topic_follows" : "reduced_topics";
       const { error } = on
         ? await supabase
-            .from("topic_follows")
+            .from(table)
             .upsert({ user_id: userId, category: id }, { onConflict: "user_id,category", ignoreDuplicates: true })
-        : await supabase.from("topic_follows").delete().eq("user_id", userId).eq("category", id);
+        : await supabase.from(table).delete().eq("user_id", userId).eq("category", id);
       return done(error, list);
     }
     case "likedComments": {
@@ -135,10 +137,10 @@ export async function saveSettings(changes: Partial<Settings>): Promise<Activity
  * Counts a story view. Signed-out readers count too; a signed-in reader's
  * view also goes into their reading history (public.record_article_view).
  */
-export async function recordView(articleId: string): Promise<void> {
-  if (!isSupabaseConfigured() || !isUuid(articleId)) return;
+export async function recordView(articleId: string, countView: boolean): Promise<void> {
+  if (!isSupabaseConfigured() || !isUuid(articleId) || typeof countView !== "boolean") return;
   const supabase = await createClient();
-  const { error } = await supabase.rpc("record_article_view", { article_id: articleId });
+  const { error } = await supabase.rpc("record_article_view", { article_id: articleId, count_view: countView });
   if (error) console.error(`Supabase: failed to record a view: ${error.message}`);
 }
 
