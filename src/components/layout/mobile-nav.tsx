@@ -17,7 +17,7 @@ function MobileDock({ pathname }: { pathname: string | null }) {
   return (
     <nav
       aria-label="Primary"
-      className="fixed inset-x-3 bottom-[calc(12px+env(safe-area-inset-bottom))] z-40 md:hidden"
+      className="fixed right-[68px] bottom-[calc(12px+env(safe-area-inset-bottom))] left-3 z-40 md:hidden"
     >
       <div className="mx-auto flex h-16 max-w-[420px] items-center justify-around rounded-[22px] border border-border-strong/70 bg-elevated/90 px-2 shadow-[0_12px_40px_rgb(0_0_0/0.6)] backdrop-blur-xl">
         {navItems

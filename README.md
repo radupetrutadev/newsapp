@@ -60,6 +60,7 @@ Open [http://localhost:3000](http://localhost:3000). No configuration is needed 
    - `supabase/migrations/20261029000000_story_clusters.sql` — story clusters for "Full coverage", the function ingestion saves them with, and "For you" showing each event once. See [Full coverage](#full-coverage). Safe to run again.
    - `supabase/migrations/20261030000000_search_and_history.sql` — pgvector story embeddings, search that fuses full-text and meaning, reading history and the "For you" that learns from it. See [Search by meaning](#search-by-meaning-and-reading-history). Safe to run again.
    - `supabase/migrations/20261031000000_recommendations.sql` — weighted recommendations, feedback in `reduced_topics` and pausing reading history. Apply before deploying this app version. It changes the arguments to `record_article_view`.
+   - `supabase/migrations/20261221000000_ask_pulse.sql` — per-account limits for Ask Pulse. The endpoint refuses questions if it cannot reserve a slot.
 
    Run each new migration **before** deploying the code that needs it. The build prerenders pages that read the database, so a build against a database without the migration fails; on Vercel the live site keeps running the previous deploy until a build succeeds.
 3. Load content — pick one:
@@ -128,6 +129,15 @@ OPENAI_API_KEY=sk-… npm run search:eval
 Full-text search alone puts a relevant story in the top 3 for 5 of the 19 queries (mean reciprocal rank 0.26): it finds the words queries and none of the others. Run the script with a key for the comparison, or run the **Search quality** job in GitHub Actions (Actions → CI → Run workflow) after adding an `OPENAI_API_KEY` repository secret; the report shows on the run's summary page.
 
 The end-to-end tests never call OpenAI: they use a stand-in (`e2e/support/fake-openai.mjs`) that hashes words into vectors and treats a few as synonyms, so "automobiles" finds the story about electric cars.
+
+### Ask Pulse
+
+The orange **?** button opens a question box on the main pages. **All news** uses hybrid search, or recent events for a headline roundup. On article pages, **This story** uses the selected article and its Full coverage cluster. Each question stands alone.
+
+- Set the server-only `OPENAI_API_KEY` to enable generated answers with Supabase. A custom `OPENAI_BASE_URL` needs both the embeddings and Responses endpoints. Demo mode always uses fictional excerpts. Without a key, accounts see excerpts from their database.
+- With Supabase, `POST /api/ask` requires a signed-in reader. It accepts a `question` up to 200 characters and an optional `articleSlug`. The server reserves each valid attempt before retrieval, including attempts that find no matches or encounter a provider error. The rolling limits are 5 per minute and 30 per 24 hours per account. A 429 includes `Retry-After` in seconds. Demo limits are simulated per browser in server memory.
+- Each attempt can make one `text-embedding-3-small` request for search and one `gpt-6-luna` request with reasoning disabled and at most 500 output tokens. These calls are billable. There are no tools, automatic retries or model upgrades. The account limits do not set a site-wide spending cap.
+- Pulse sends the question and up to six public headlines, summaries, publisher names and timestamps to OpenAI for an answer with `store: false`. Quota rows hold only a reader ID and recent request times. Pulse validates citation IDs against the retrieved stories and constructs all links itself. Readers should check the linked reports because summaries may omit details and generated answers can be wrong.
 
 ## Accounts and community
 
@@ -297,6 +307,7 @@ src/
     auth/callback/     OAuth, email confirmation and password-reset code exchange
     auth/confirm/      Email links with a token hash (cross-device reset links)
     api/feed/          Next page of a feed, for infinite scroll; /new counts newer stories
+    api/ask/           Signed-in questions, quota enforcement and demo fallback
     api/notifications/ Next page of notifications; /unread for the badge
     api/ingest/        Protected endpoint that runs news ingestion (and sends pending pushes)
     api/digest/        Protected endpoint that mails the weekly digest; /unsubscribe for one-click
@@ -312,6 +323,7 @@ src/
     data/              Data access: mock data or Supabase, same return types; paged feeds
     ingest/            RSS/Atom parsing, cleanup, story clustering, trend detection and the ingestion run
     search/            OpenAI embeddings client and the search test queries
+    ask/               Retrieval, answer generation and citation validation
     push/              Browser push: VAPID config, the sender and the browser side
     digest/            Weekly digest email, run and Resend sender
     mock/              Mock sources, articles, comments, trends, notifications

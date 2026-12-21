@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { ActivitySync } from "@/components/layout/activity-sync";
+import { AskPulse } from "@/components/layout/ask-pulse";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { RightSidebar } from "@/components/layout/right-sidebar";
 import { TopBar } from "@/components/layout/top-bar";
@@ -25,6 +26,7 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
       </div>
 
       <MobileNav />
+      <AskPulse />
 
       <Suspense fallback={null}>
         <ActivitySync />
