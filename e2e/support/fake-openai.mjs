@@ -1,4 +1,4 @@
-// A stand-in for OpenAI's embeddings API, for the end-to-end tests, which
+// A stand-in for OpenAI's embeddings and Responses APIs for end-to-end tests, which
 // never call the real one. Embeddings are hashed bags of words, with a few
 // words mapped to a shared concept, so tests can search by meaning:
 // "automobiles" lands next to stories about cars.
@@ -33,13 +33,28 @@ createServer((request, response) => {
     response.end(JSON.stringify(body));
   };
   if (request.method === "GET" && request.url === "/health") return reply(200, { ok: true });
-  if (request.method !== "POST" || request.url !== "/v1/embeddings") return reply(404, { error: { message: "Not found" } });
+  if (request.method !== "POST" || !["/v1/embeddings", "/v1/responses"].includes(request.url)) {
+    return reply(404, { error: { message: "Not found" } });
+  }
   if (request.headers.authorization !== "Bearer e2e-fake-key") return reply(401, { error: { message: "Bad key" } });
 
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
   request.on("end", () => {
-    const { input, dimensions } = JSON.parse(raw);
+    const body = JSON.parse(raw);
+    const { input, dimensions } = body;
+    if (request.url === "/v1/responses") {
+      if (body.model !== "gpt-6-luna" || body.max_output_tokens !== 500 || body.store !== false ||
+          body.reasoning?.effort !== "none" || body.tools || !body.text?.format?.strict) {
+        return reply(400, { error: { message: "Unexpected generation settings" } });
+      }
+      const { sources } = JSON.parse(input);
+      const paragraphs = [{ text: sources[0].summary || sources[0].title, sourceIds: [sources[0].id] }];
+      return reply(200, {
+        status: "completed",
+        output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ paragraphs }) }] }],
+      });
+    }
     if (dimensions !== DIMENSIONS) return reply(400, { error: { message: `Expected ${DIMENSIONS} dimensions` } });
     reply(200, { data: input.map((text, index) => ({ index, embedding: embedding(text) })) });
   });

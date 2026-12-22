@@ -9,6 +9,20 @@ export type Database = {
   };
   public: {
     Tables: {
+      ask_pulse_usage: {
+        Row: { user_id: string; requests: string[] };
+        Insert: { user_id: string; requests?: string[] };
+        Update: { requests?: string[] };
+        Relationships: [
+          {
+            foreignKeyName: "ask_pulse_usage_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: true;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       sources: {
         Row: {
           id: string;
@@ -460,6 +474,8 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      // Seconds until the next question is allowed, or 0 when reserved.
+      reserve_ask_pulse: { Args: Record<never, never>; Returns: number };
       // Service role only. Returns how many stories moved.
       assign_story_clusters: {
         Args: { assignments: Json };
