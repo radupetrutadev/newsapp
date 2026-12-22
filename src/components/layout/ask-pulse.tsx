@@ -1,12 +1,12 @@
 "use client";
 
-import { ArrowUp, ArrowUpRight, LoaderCircle, X } from "lucide-react";
+import { ArrowUp, ArrowUpRight, LoaderCircle, SquarePen, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LogoMark } from "@/components/ui/logo";
 import { TimeAgo } from "@/components/ui/time-ago";
-import { MAX_QUESTION_LENGTH, type AskResult } from "@/lib/ask/types";
-import { useEngagementStatus } from "@/lib/store/engagement";
+import { MAX_CONTEXT_ANSWER, MAX_HISTORY, MAX_QUESTION_LENGTH, type AskResult } from "@/lib/ask/types";
+import { useEngagementStatus, useEngagementUserId } from "@/lib/store/engagement";
 import { WithPathname } from "./current-path";
 
 export function AskPulse() {
@@ -17,6 +17,7 @@ function Launcher({ pathname }: { pathname: string | null }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const status = useEngagementStatus();
+  const userId = useEngagementUserId();
   const [open, setOpen] = useState(false);
   const slug = pathname?.match(/^\/article\/([a-z0-9-]+)$/)?.[1];
   const signedOut = status === "signed-out";
@@ -73,7 +74,7 @@ function Launcher({ pathname }: { pathname: string | null }) {
             </div>
           ) : (
             <QuestionBox
-              key={slug ?? "news"}
+              key={`${userId ?? status}/${slug ?? "news"}`}
               slug={slug}
               demo={status === "local"}
               inputRef={input}
@@ -94,12 +95,15 @@ function QuestionBox({ slug, demo, inputRef, close }: {
 }) {
   const [storyOnly, setStoryOnly] = useState(Boolean(slug));
   const [draft, setDraft] = useState("");
-  const [question, setQuestion] = useState("");
-  const [result, setResult] = useState<AskResult>();
+  const [turns, setTurns] = useState<{ question: string; result: AskResult }[]>([]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [retryAt, setRetryAt] = useState(0);
-  const body = useRef<HTMLDivElement>(null);
+  const latest = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    latest.current?.scrollIntoView({ block: "start" });
+  }, [pending, turns]);
 
   useEffect(() => {
     if (!retryAt) return;
@@ -115,19 +119,29 @@ function QuestionBox({ slug, demo, inputRef, close }: {
     inputRef.current?.focus();
   }
 
+  function reset() {
+    setTurns([]);
+    if (!retryAt) setError("");
+    fill("");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || retryAt || !draft.trim()) return;
     setPending(true);
     setError("");
-    setQuestion(draft.trim());
-    setResult(undefined);
-    body.current?.scrollTo(0, 0);
+    const question = draft.trim();
+    const history = turns.filter(({ result }) => result.kind !== "insufficient").slice(-MAX_HISTORY)
+      .map(({ question, result }) => ({
+        question,
+        answer: result.paragraphs.map(({ text }) => text).join(" ").slice(0, MAX_CONTEXT_ANSWER),
+        slugs: result.sources.slice(0, 3).map(({ slug }) => slug),
+      }));
     try {
       const response = await fetch("/api/ask", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: draft.trim(), articleSlug: storyOnly ? slug : undefined }),
+        body: JSON.stringify({ question, articleSlug: storyOnly ? slug : undefined, history }),
       });
       const data = await response.json();
       if (response.status === 429) {
@@ -137,8 +151,8 @@ function QuestionBox({ slug, demo, inputRef, close }: {
       } else if (!response.ok) {
         setError(data.error || "Couldn’t load an answer.");
       } else {
-        setResult(data);
-        setDraft("");
+        setTurns([...turns, { question, result: data }]);
+        fill("");
       }
     } catch {
       setError("Couldn’t reach Pulse. Check your connection and try again.");
@@ -153,40 +167,56 @@ function QuestionBox({ slug, demo, inputRef, close }: {
 
   return (
     <>
-      <div ref={body} className="min-h-0 overflow-y-auto overscroll-contain p-5" aria-live="polite">
-        {slug ? (
-          <div className="mb-4 flex gap-1">
-            {["This story", "All news"].map((label, index) => (
-              <button
-                key={label}
-                type="button"
-                disabled={pending}
-                aria-pressed={storyOnly === (index === 0)}
-                onClick={() => {
+      {slug || turns.length ? (
+        <div className="flex shrink-0 items-center gap-1 px-4 pt-3">
+          {slug ? ["This story", "All news"].map((label, index) => (
+            <button
+              key={label}
+              type="button"
+              disabled={pending}
+              aria-pressed={storyOnly === (index === 0)}
+              onClick={() => {
+                if (storyOnly !== (index === 0)) {
                   setStoryOnly(index === 0);
-                  setResult(undefined);
-                  if (!retryAt) setError("");
-                  inputRef.current?.focus();
-                }}
-                className="rounded-full bg-elevated px-3 py-1.5 text-sm font-medium text-muted aria-pressed:bg-accent/15 aria-pressed:text-accent"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {pending || result ? (
-          <>
+                  reset();
+                }
+              }}
+              className="rounded-full bg-elevated px-3 py-1.5 text-sm font-medium text-muted aria-pressed:bg-accent/15 aria-pressed:text-accent"
+            >
+              {label}
+            </button>
+          )) : null}
+          {turns.length ? (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={reset}
+              className="ml-auto flex items-center gap-1.5 rounded-full px-2 py-1.5 text-sm text-muted hover:bg-elevated hover:text-foreground disabled:opacity-50"
+            >
+              <SquarePen className="size-4" /> New chat
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="min-h-0 overflow-y-auto overscroll-contain p-5" role="log" aria-label="Conversation">
+        {turns.map(({ question, result }, index) => (
+          <div
+            key={index}
+            ref={!pending && index === turns.length - 1 ? latest : null}
+            className="mb-5 scroll-mt-5 border-b border-border pb-4 last:mb-0 last:border-0 last:pb-0"
+          >
             <h3 className="mb-3 font-display text-xl leading-6 font-semibold tracking-tight wrap-anywhere">{question}</h3>
-            {pending ? (
-              <p className="flex items-center gap-2 text-sm text-muted" role="status">
-                <LoaderCircle className="size-4 animate-spin text-accent" /> Checking coverage…
-              </p>
-            ) : result ? (
-              <Answer result={result} close={close} />
-            ) : null}
-          </>
-        ) : (
+            <Answer result={result} close={close} />
+          </div>
+        ))}
+        {pending ? (
+          <div ref={latest} className="scroll-mt-5">
+            <h3 className="mb-3 font-display text-xl leading-6 font-semibold tracking-tight wrap-anywhere">{draft.trim()}</h3>
+            <p className="flex items-center gap-2 text-sm text-muted" role="status">
+              <LoaderCircle className="size-4 animate-spin text-accent" /> Checking coverage…
+            </p>
+          </div>
+        ) : !turns.length ? (
           <>
             <p className="mb-4 text-[15px] leading-6 text-muted">
               {storyOnly ? "Ask about this story and other reports on the same event." : "Ask about the news and follow the sources behind each answer."}
@@ -204,18 +234,20 @@ function QuestionBox({ slug, demo, inputRef, close }: {
               ))}
             </div>
           </>
-        )}
+        ) : null}
       </div>
       <form className="shrink-0 px-4 pb-4" onSubmit={submit}>
         {error ? <p role="alert" className="mb-3 text-sm text-danger">{error}</p> : null}
         <p className="mb-2 px-1 text-xs text-muted">
-          {demo ? "Demo uses excerpts from fictional stories." : "AI answers share your question and story summaries with OpenAI. Check the sources for details."}
+          {demo
+            ? "Demo answers use fictional stories and up to three previous exchanges."
+            : "Your question, up to three previous exchanges and article passages may be shared with OpenAI. Check the sources."}
         </p>
         <div className="flex items-end gap-2 rounded-2xl border border-border-strong bg-background p-2 focus-within:border-accent">
           <textarea
             ref={inputRef}
             aria-label="Ask a question"
-            placeholder={storyOnly ? "Ask about this story…" : "Ask about the news…"}
+            placeholder={turns.length ? "Ask a follow-up…" : storyOnly ? "Ask about this story…" : "Ask about the news…"}
             maxLength={MAX_QUESTION_LENGTH}
             value={draft}
             rows={2}
@@ -253,7 +285,7 @@ function Answer({ result, close }: { result: AskResult; close: () => void }) {
   }
   return (
     <div className="space-y-3">
-      <p className="kicker text-accent">{result.kind === "answer" ? "AI answer" : "Story excerpts"}</p>
+      <p className="kicker text-accent">{result.kind === "answer" ? "AI answer" : "Local brief"}</p>
       {result.paragraphs.map(({ text, sourceIds }, index) => (
         <p key={index} className="text-[15px] leading-6 wrap-anywhere">
           {text}

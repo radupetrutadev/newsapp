@@ -15,6 +15,40 @@ test("only signed-in readers can ask Pulse, with no model selection", async ({ r
   await expect(dialog.getByText("AI answer")).toBeVisible();
   await expect(dialog.getByText(/delegates from 140 countries/)).toBeVisible();
   await expect(dialog.getByRole("link", { name: /Source 1/ })).toHaveAttribute("href", "/article/" + data.articleSlug);
+  await dialog.getByRole("textbox").fill("When are the progress reports due?");
+  await dialog.getByRole("button", { name: "Send question" }).click();
+  await expect(dialog.getByText(/progress reports are due in 18 months/)).toBeVisible();
+  await expect(dialog.getByText("AI answer")).toHaveCount(2);
+  await dialog.getByRole("button", { name: "All news" }).click();
+  await expect(dialog.getByText("AI answer")).toHaveCount(0);
+});
+
+test("Ask Pulse searches syndicated text without publishing it in the article", async ({ signedIn }) => {
+  const reader = await signedIn("Passage Reader");
+  const client = await clientFor(reader);
+  const { data: source } = await admin.from("sources").select("id").limit(1).single().throwOnError();
+  const slug = "test-" + crypto.randomUUID();
+  const url = "https://example.test/" + slug;
+  const key = "observatory" + slug.replace(/[^a-z]/g, "");
+  const passage = "The " + key + " opened on Thursday.";
+  await admin.from("articles").insert({
+    source_id: source.id, title: "Opening ceremony", summary: "Visitors arrived.", category: "science", slug, url,
+  }).throwOnError();
+  try {
+    const items = [{ url, source_id: source.id, passages: [passage] }];
+    expect((await client.rpc("save_ask_documents", { items })).error).toBeTruthy();
+    await admin.rpc("save_ask_documents", { items }).throwOnError();
+    expect((await client.from("ask_documents").select("passages")).error).toBeTruthy();
+    const response = await reader.page.request.post("/api/ask", { data: { question: "What about " + key + "?" } });
+    expect(response.status()).toBe(200);
+    const answer = await response.json();
+    expect(answer.paragraphs[0].text).toBe(passage);
+    expect(answer.sources[0].slug).toBe(slug);
+    const { data: row } = await client.from("articles").select("body").eq("slug", slug).single().throwOnError();
+    expect(row.body).toEqual([]);
+  } finally {
+    await admin.from("articles").delete().eq("slug", slug).throwOnError();
+  }
 });
 
 test("parallel questions share an account limit and cannot reset it", async ({ signedIn }) => {

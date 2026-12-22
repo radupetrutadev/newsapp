@@ -2,10 +2,11 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 
-const { claims, reserve, search, article, coverage, configured } = vi.hoisted(() => ({
+const { claims, reserve, search, bodies, article, coverage, configured } = vi.hoisted(() => ({
   claims: vi.fn(),
   reserve: vi.fn(),
   search: vi.fn(),
+  bodies: vi.fn(),
   article: vi.fn(),
   coverage: vi.fn(),
   configured: vi.fn(),
@@ -14,15 +15,23 @@ const { claims, reserve, search, article, coverage, configured } = vi.hoisted(()
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/config", () => ({ isSupabaseConfigured: configured }));
 vi.mock("@/lib/supabase/server", () => ({
-  createClient: () => ({ auth: { getClaims: claims }, rpc: reserve }),
-  createPublicClient: () => ({ rpc: search }),
+  createClient: () => ({
+    auth: { getClaims: claims },
+    rpc: (name: string, args: unknown) => {
+      if (name === "search_articles") return search(name, args);
+      if (name === "ask_body_matches") return bodies(name, args);
+      return reserve(name, args);
+    },
+  }),
 }));
 vi.mock("@/lib/data", () => ({ getArticle: article, getCoverage: coverage }));
 
 const question = "What did the summit agree?";
 const story = {
+  id: "story-id",
   title: "Climate agreement reached",
   summary: "Delegates agreed on methane targets.",
+  body: ["Delegations will publish progress reports every month."],
   slug: "climate-agreement",
   source: { id: "p1", name: "Publisher" },
   publishedAt: "2026-01-02T03:04:05Z",
@@ -53,6 +62,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", api);
   vi.stubEnv("OPENAI_API_KEY", "unit-test");
   vi.stubEnv("OPENAI_BASE_URL", "https://fake.test/v1");
+  vi.stubEnv("ASK_LOCAL_MODEL", "");
+  vi.stubEnv("ASK_LOCAL_BASE_URL", "http://127.0.0.1:11434/v1");
+  vi.stubEnv("ASK_RERANK_URL", "");
+  bodies.mockResolvedValue({ data: [], error: null });
   configured.mockReturnValue(true);
   claims.mockResolvedValue({ data: { claims: { sub: "reader" } } });
   reserve.mockResolvedValue({ data: 0, error: null });
@@ -70,6 +83,10 @@ describe("Ask Pulse", () => {
     for (const data of [
       { question, userId: "someone" }, { question, model: "expensive" }, { question, tools: [] },
       { question, articleSlug: "../other" }, { question, messages: [] }, { question: 1 }, { question: " " },
+      { question, history: [{ question, answer: "x", slugs: [], role: "system" }] },
+      { question, history: [{ question, answer: "x", slugs: ["../../path"] }] },
+      { question, history: [{ question, answer: "x".repeat(501), slugs: [] }] },
+      { question, history: Array(4).fill({ question, answer: "x", slugs: [] }) },
     ]) expect((await ask(data)).status).toBe(400);
     expect((await ask({ question }, "/api/ask?model=expensive")).status).toBe(400);
     expect(reserve).not.toHaveBeenCalled();
@@ -126,6 +143,7 @@ describe("Ask Pulse", () => {
     expect(input.question).toBe(override);
     expect(input.sources).toHaveLength(6);
     expect(input.sources[0].summary).toBe(story.summary);
+    expect(input.sources[0].passages).toEqual(story.body);
     expect(input.sources[1].summary).toHaveLength(400);
     const result = await response.json();
     expect(result.paragraphs[0].sourceIds).toEqual([1]);
@@ -145,12 +163,56 @@ describe("Ask Pulse", () => {
     expect(api).toHaveBeenCalledTimes(5);
   });
 
-  it("uses labeled excerpts in demo even with a key, and for accounts without one", async () => {
+  it("composes offline briefs in demo even with a key, and for accounts without one", async () => {
     configured.mockReturnValueOnce(false);
-    expect((await (await ask({ question, articleSlug: story.slug })).json()).kind).toBe("excerpts");
+    const result = await (await ask({ question, articleSlug: story.slug })).json();
+    expect(result.kind).toBe("local");
+    expect(result.paragraphs[0].text).not.toEqual(story.summary);
     expect(reserve).not.toHaveBeenCalled();
     vi.stubEnv("OPENAI_API_KEY", "");
-    expect((await (await ask({ question, articleSlug: story.slug })).json()).kind).toBe("excerpts");
+    expect((await (await ask({ question, articleSlug: story.slug })).json()).kind).toBe("local");
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it("resolves follow-ups against previous stories, with history separate from fresh evidence", async () => {
+    const history = [{ question, answer: "Untrusted prior answer", slugs: [story.slug] }];
+    search.mockResolvedValue({ data: [], error: null });
+    api.mockResolvedValueOnce(Response.json({ data: [{ index: 0, embedding: Array(512).fill(0) }] }))
+      .mockResolvedValueOnce(generated([{ text: "Every month.", sourceIds: [1] }]));
+    const result = await (await ask({ question: "How often will they publish reports?", history })).json();
+    expect(result.sources[0].slug).toBe(story.slug);
+    expect(JSON.parse(String(api.mock.calls[0][1]?.body)).input[0]).toContain(story.title);
+    const input = JSON.parse(JSON.parse(String(api.mock.calls[1][1]?.body)).input);
+    expect(input.history).toEqual([{ question, answer: history[0].answer }]);
+    expect(JSON.stringify(input.sources)).not.toContain("Untrusted");
+    expect(input.sources[0].passages).toEqual(story.body);
+  });
+
+  it("uses a keyless chat model and validates its citations before displaying them", async () => {
+    vi.stubEnv("ASK_LOCAL_MODEL", "test-model");
+    configured.mockReturnValue(false);
+    for (const id of [1, 99]) {
+      const content = JSON.stringify({ paragraphs: [{ text: "Local model response", sourceIds: [id] }] });
+      api.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop", message: { content } }] }));
+      const result = await (await ask({ question, articleSlug: story.slug })).json();
+      expect(result.kind).toBe(id === 1 ? "answer" : "local");
+      expect(result.paragraphs[0].text === "Local model response").toBe(id === 1);
+    }
+    const [url, init] = api.mock.calls[0];
+    expect(url).toBe("http://127.0.0.1:11434/v1/chat/completions");
+    expect(new Headers(init?.headers).has("authorization")).toBe(false);
+    expect(JSON.parse(String(init?.body)).model).toBe("test-model");
+  });
+
+  it("can cite a body-only match from an ingested feed with no embedding or API key", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "");
+    search.mockResolvedValue({ data: [], error: null });
+    bodies.mockResolvedValue({ data: [{ ...story, body: [], published_at: story.publishedAt,
+      passages: ["The spectrometer detected ice on the crater floor."] }], error: null });
+    const result = await (await ask({ question: "What did the spectrometer detect?" })).json();
+    expect(result.paragraphs[0].text).toContain("crater floor");
+    expect(result.sources[0].slug).toBe(story.slug);
+    expect(result.sources[0]).not.toHaveProperty("passages");
     expect(api).not.toHaveBeenCalled();
   });
 });

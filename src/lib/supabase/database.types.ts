@@ -9,6 +9,20 @@ export type Database = {
   };
   public: {
     Tables: {
+      ask_documents: {
+        Row: { article_id: string; passages: string[]; search_vector: unknown };
+        Insert: { article_id: string; passages: string[]; search_vector?: never };
+        Update: Partial<Database["public"]["Tables"]["ask_documents"]["Insert"]>;
+        Relationships: [
+          {
+            foreignKeyName: "ask_documents_article_id_fkey";
+            columns: ["article_id"];
+            isOneToOne: true;
+            referencedRelation: "articles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       ask_pulse_usage: {
         Row: { user_id: string; requests: string[] };
         Insert: { user_id: string; requests?: string[] };
@@ -474,6 +488,12 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      ask_body_vector: { Args: { paragraphs: string[] }; Returns: unknown };
+      save_ask_documents: { Args: { items: Json }; Returns: undefined };
+      ask_body_matches: {
+        Args: { keywords: string[]; candidate_ids: string[]; discover: boolean };
+        Returns: Json;
+      };
       // Seconds until the next question is allowed, or 0 when reserved.
       reserve_ask_pulse: { Args: Record<never, never>; Returns: number };
       // Service role only. Returns how many stories moved.

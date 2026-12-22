@@ -3,33 +3,20 @@ import { onePerEvent } from "@/lib/coverage";
 import { getArticle, getCoverage, getLatestArticles } from "@/lib/data";
 import { mapArticle, type ArticleRow } from "@/lib/data/mappers";
 import { getMockFeed } from "@/lib/data/mock-feed";
-import { terms } from "@/lib/ingest/cluster";
 import { embed, toVector, type EmbeddingConfig } from "@/lib/search/openai";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { createPublicClient } from "@/lib/supabase/server";
+import type { createClient } from "@/lib/supabase/server";
 import type { Article } from "@/lib/types";
+import { keywords, matchesQuery, rerank } from "./rerank";
 import type { AskRequest, Evidence } from "./types";
 
-const filler = new Set("ask pulse tell please happening happen happened know explain summarize headline story coverage compare".split(" "));
+type Client = Awaited<ReturnType<typeof createClient>>;
 
-/** Keep the original question for semantic search. Full-text search requires
- * every term, so omit question words and common conversational filler there. */
-async function search(question: string, config: EmbeddingConfig | null): Promise<Article[]> {
-  const keywords = [...new Set(terms(question).filter((word) => !filler.has(word)))];
-  if (!keywords.length && /\b(latest|news|headlines?|today|breaking)\b/i.test(question)) {
-    return onePerEvent(await getLatestArticles(16));
-  }
-  if (!isSupabaseConfigured()) {
-    const stories = await getMockFeed();
-    return stories
-      .map((story) => {
-        const words = new Set(terms([story.title, story.summary, story.category, ...story.tags].join(" ")));
-        const score = keywords.filter((keyword) => words.has(keyword)).length;
-        return { story, score };
-      })
-      .filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score)
-      .map(({ story }) => story);
+async function search(question: string, config: EmbeddingConfig | null, client: Client | null): Promise<Article[]> {
+  const words = keywords(question);
+  if (!client) {
+    return (await getMockFeed()).filter((story) =>
+      matchesQuery(words, [story.title, story.summary, story.category, ...story.tags, ...story.body].join(" ")),
+    );
   }
 
   // Keep private questions out of searchPage's shared query cache.
@@ -43,8 +30,8 @@ async function search(question: string, config: EmbeddingConfig | null): Promise
     }
   }
   const now = new Date().toISOString();
-  const { data, error } = await createPublicClient().rpc("search_articles", {
-    query: keywords.slice(0, 6).join(" ") || question,
+  const { data, error } = await client.rpc("search_articles", {
+    query: words.slice(0, 6).join(" ") || question,
     query_embedding: vector,
     as_of: now,
     page_offset: 0,
@@ -61,25 +48,43 @@ async function coverage(slug: string): Promise<Article[]> {
   return [story, ...others.toReversed()];
 }
 
-/** Short, bounded input. Prefer distinct publishers and avoid repeating identical wire copy. */
-export async function retrieveEvidence(request: AskRequest, config: EmbeddingConfig | null): Promise<Evidence[]> {
-  const stories = request.articleSlug ? await coverage(request.articleSlug) : await search(request.question, config);
-  const publishers = new Set<string>();
-  const seen = new Set<string>();
-  const evidence: Evidence[] = [];
-  for (const story of stories) {
-    const key = (story.summary || story.title).trim().toLowerCase();
-    if (!key || seen.has(key) || publishers.has(story.source.id)) continue;
-    publishers.add(story.source.id);
-    seen.add(key);
-    evidence.push({
-      title: story.title.slice(0, 220),
-      summary: story.summary.slice(0, 400),
-      publisher: story.source.name.slice(0, 80),
-      publishedAt: story.publishedAt,
-      slug: story.slug,
-    });
-    if (evidence.length === 6) break;
+export async function retrieveEvidence(
+  request: AskRequest, config: EmbeddingConfig | null, client: Client | null,
+): Promise<Evidence[]> {
+  const { question, articleSlug, history = [] } = request;
+  const roundup = !articleSlug && !keywords(question).length && /\b(latest|news|headlines?|today|breaking)\b/i.test(question);
+  const last = history.at(-1);
+  const followUp = last && !roundup && (
+    !keywords(question).length ||
+    /\b(it|its|this|that|those|these|they|their|them|he|she|his|her|there|then|else|same|more|next)\b|^(and|why|when|what about|how much|how many)\b/i.test(question)
+  );
+  const previous = followUp && !articleSlug ? last.slugs : [];
+  // Re-read public stories. A prior answer can never provide evidence.
+  const priorStories = await Promise.all(previous.map(getArticle));
+  const context = followUp ? [last.question, priorStories[0]?.title?.slice(0, 220)].filter(Boolean) : [];
+  const query = [question, ...context].join("\n");
+  const stories = articleSlug ? await coverage(articleSlug)
+    : roundup ? onePerEvent(await getLatestArticles(16))
+    : await search(query, config, client);
+
+  const candidates = new Map<string, Article>();
+  for (const story of [...priorStories, ...stories]) {
+    if (story) candidates.set(story.slug, story);
   }
-  return evidence;
+
+  if (client && (candidates.size || !articleSlug)) {
+    const { data, error } = await client.rpc("ask_body_matches", {
+      keywords: keywords(query).slice(0, 12),
+      candidate_ids: Array.from(candidates.values(), (story) => story.id),
+      discover: !articleSlug && !roundup,
+    });
+    if (error) throw new Error("Passage retrieval failed");
+    for (const row of data as (ArticleRow & { passages: string[] })[]) {
+      const story = mapArticle(row, new Date().toISOString());
+      if ((articleSlug || roundup) && !candidates.has(story.slug)) continue;
+      story.body = [...story.body, ...row.passages];
+      candidates.set(story.slug, story);
+    }
+  }
+  return rerank(request, [...candidates.values()], query, previous);
 }

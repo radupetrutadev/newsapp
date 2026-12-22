@@ -48,8 +48,11 @@ createServer((request, response) => {
           body.reasoning?.effort !== "none" || body.tools || !body.text?.format?.strict) {
         return reply(400, { error: { message: "Unexpected generation settings" } });
       }
-      const { sources } = JSON.parse(input);
-      const paragraphs = [{ text: sources[0].summary || sources[0].title, sourceIds: [sources[0].id] }];
+      const { sources, history, question } = JSON.parse(input);
+      const first = sources[0];
+      const passage = first.passages.find((text) => text.includes("observatory") || text.includes("progress reports"));
+      const detail = (history?.length && question.includes("reports")) || question.includes("observatory");
+      const paragraphs = [{ text: (detail && passage) || first.summary || first.title, sourceIds: [first.id] }];
       return reply(200, {
         status: "completed",
         output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ paragraphs }) }] }],
