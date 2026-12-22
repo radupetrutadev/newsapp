@@ -12,7 +12,7 @@ const UNIQUE_VIOLATION = "23505";
 export function createSupabaseIngestStore(): IngestStore {
   const db = createAdminClient();
 
-  async function insert(rows: ArticleInsert[]) {
+  async function insert(rows: Omit<ArticleInsert, "passages">[]) {
     // ON CONFLICT (url) DO NOTHING: only new stories come back.
     return db
       .from("articles")
@@ -39,16 +39,25 @@ export function createSupabaseIngestStore(): IngestStore {
 
     async insertArticles(rows) {
       if (rows.length === 0) return 0;
-      const { data, error } = await insert(rows);
-      if (!error) return data.length;
-      if (error.code !== UNIQUE_VIOLATION) throw new Error(error.message);
-
-      // A rare slug clash fails the whole batch; retry row by row so one
-      // bad row doesn't drop the rest.
-      let added = 0;
-      for (const row of rows) {
-        const single = await insert([row]);
-        if (!single.error) added += single.data.length;
+      const items: Json[] = [];
+      const articles = rows.map(({ passages, ...article }) => {
+        if (passages.length) items.push({ source_id: article.source_id, url: article.url, passages });
+        return article;
+      });
+      const { data, error } = await insert(articles);
+      let added = data?.length ?? 0;
+      if (error) {
+        if (error.code !== UNIQUE_VIOLATION) throw new Error(error.message);
+        // A rare slug clash fails the whole batch. Retry row by row.
+        for (const row of articles) {
+          const single = await insert([row]);
+          if (!single.error) added += single.data.length;
+        }
+      }
+      // Include known URLs too. Feeds sometimes supply the full text after the headline.
+      if (items.length) {
+        const { error } = await db.rpc("save_ask_documents", { items });
+        if (error) throw new Error(`Failed to save feed text: ${error.message}`);
       }
       return added;
     },

@@ -61,6 +61,7 @@ Open [http://localhost:3000](http://localhost:3000). No configuration is needed 
    - `supabase/migrations/20261030000000_search_and_history.sql` — pgvector story embeddings, search that fuses full-text and meaning, reading history and the "For you" that learns from it. See [Search by meaning](#search-by-meaning-and-reading-history). Safe to run again.
    - `supabase/migrations/20261031000000_recommendations.sql` — weighted recommendations, feedback in `reduced_topics` and pausing reading history. Apply before deploying this app version. It changes the arguments to `record_article_view`.
    - `supabase/migrations/20261221000000_ask_pulse.sql` — per-account limits for Ask Pulse. The endpoint refuses questions if it cannot reserve a slot.
+   - `supabase/migrations/20261222000000_ask_documents.sql` — searchable article bodies and separate storage for syndicated text. Apply before updating ingestion or Ask Pulse.
 
    Run each new migration **before** deploying the code that needs it. The build prerenders pages that read the database, so a build against a database without the migration fails; on Vercel the live site keeps running the previous deploy until a build succeeds.
 3. Load content — pick one:
@@ -132,12 +133,20 @@ The end-to-end tests never call OpenAI: they use a stand-in (`e2e/support/fake-o
 
 ### Ask Pulse
 
-The orange **?** button opens a question box on the main pages. **All news** uses hybrid search, or recent events for a headline roundup. On article pages, **This story** uses the selected article and its Full coverage cluster. Each question stands alone.
+The orange **?** button opens a conversation. **All news** combines hybrid search with article body matches, or uses recent events for a headline roundup. **This story** stays within the selected article and its Full coverage cluster. **New chat**, changing scope, switching accounts or reloading clears the conversation. Closing and reopening the dialog keeps it in memory on the same page.
 
-- Set the server-only `OPENAI_API_KEY` to enable generated answers with Supabase. A custom `OPENAI_BASE_URL` needs both the embeddings and Responses endpoints. Demo mode always uses fictional excerpts. Without a key, accounts see excerpts from their database.
-- With Supabase, `POST /api/ask` requires a signed-in reader. It accepts a `question` up to 200 characters and an optional `articleSlug`. The server reserves each valid attempt before retrieval, including attempts that find no matches or encounter a provider error. The rolling limits are 5 per minute and 30 per 24 hours per account. A 429 includes `Retry-After` in seconds. Demo limits are simulated per browser in server memory.
-- Each attempt can make one `text-embedding-3-small` request for search and one `gpt-6-luna` request with reasoning disabled and at most 500 output tokens. These calls are billable. There are no tools, automatic retries or model upgrades. The account limits do not set a site-wide spending cap.
-- Pulse sends the question and up to six public headlines, summaries, publisher names and timestamps to OpenAI for an answer with `store: false`. Quota rows hold only a reader ID and recent request times. Pulse validates citation IDs against the retrieved stories and constructs all links itself. Readers should check the linked reports because summaries may omit details and generated answers can be wrong.
+**Retrieval and citations.** Ask Pulse searches stored article paragraphs and the text publishers supply through RSS or Atom. BM25 ranks passages within each article and then ranks candidate articles. An optional cross-encoder can reorder the best 24 candidates. The selected story stays first. Generation receives up to six distinct publishers, each with a headline, summary, timestamp and up to three relevant passages of 640 characters each. Pulse validates citation IDs and builds links from retrieved stories. Readers should still check the linked reports.
+
+**Answer options.** Restart the app after editing the server environment.
+
+- With no configuration, **Local brief** uses sentence ranking and templates to compose an attributed answer from the evidence. It can identify shared figures and works offline with demo data. Its English rules are less flexible than a language model.
+- For keyless language model answers, run a compatible chat server, set `ASK_LOCAL_MODEL` to its model name and `ASK_LOCAL_BASE_URL` to its API base (default `http://127.0.0.1:11434/v1`). The server must accept `POST /chat/completions` with a JSON schema response format. Demo and keyless Supabase use this model when configured. If unavailable or its citations are invalid, Pulse falls back to **Local brief**.
+- Signed-in Supabase requests use `OPENAI_API_KEY` when configured. A custom `OPENAI_BASE_URL` needs both the embeddings and Responses endpoints. Each attempt can make one billable `text-embedding-3-small` call and one billable `gpt-6-luna` call with `store: false`, reasoning disabled and at most 500 output tokens. Demo never uses this key.
+- To enable a self-hosted neural reranker, set `ASK_RERANK_URL` to its full endpoint and `ASK_RERANK_MODEL` to its model name. The endpoint receives JSON with `model`, `query` and an array of `documents`. It must return a `results` array with a zero-based `index` and numeric `relevance_score` for every candidate. A timeout or invalid response preserves BM25 order. Use trusted servers for both optional endpoints. They receive reader text and article passages without API credentials.
+
+**Memory and limits.** `POST /api/ask` accepts a question up to 200 characters, optional `articleSlug` and up to three prior turns in `history`. Each turn contains a question, up to 500 characters of answer and up to three cited story slugs. Follow-ups can reuse the previous topic and retrieve those stories again. The model receives prior questions and answers as context. Only freshly retrieved stories can be cited. The app keeps no conversation database. Quota rows contain reader IDs and request times.
+
+Supabase requires a signed-in reader. Each valid attempt reserves a slot before retrieval, including attempts with no matches or provider errors. Rolling limits are 5 per minute and 30 per 24 hours per account. A 429 includes `Retry-After` in seconds. Demo simulates limits per browser in server memory. Account limits do not set a site-wide spending cap.
 
 ## Accounts and community
 
@@ -235,7 +244,7 @@ Every email has an unsubscribe link, which asks for confirmation first, and a on
 
 Real stories come from publishers' public RSS and Atom feeds. `/api/ingest` polls every active feed in the `feeds` table, stores new stories, groups stories about the same event and refreshes "What's happening".
 
-- **What's stored:** the headline, a short summary, an image and the link. The story page sends readers to the publisher for the full article. Check each publisher's RSS terms before using their feeds commercially.
+- **Stored content.** The public story contains the headline, short summary, image and publisher link. Ingestion also saves up to 60,000 characters of cleaned feed text per story in `ask_documents`. Only ingestion can write it. Signed-in readers can retrieve bounded passages through `ask_body_matches`. The app never scrapes linked pages. When a feed supplies only a summary, that is all Ask Pulse has. Existing URLs pick up text when they reappear in a fetched feed. Check publisher permissions for storing and processing feed text before enabling ingestion.
 - **Duplicates:** each story is stored once per URL, after removing tracking parameters such as `utm_*`. Unchanged feeds cost a single "304 Not Modified" response, thanks to ETag and Last-Modified headers.
 - **First run:** only the last 3 days of items are imported, at most 30 per feed per run.
 - **Breaking news:** headlines starting with "Breaking:" get the red Live banner. The flag clears after 6 hours.

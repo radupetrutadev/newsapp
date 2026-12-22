@@ -6,7 +6,7 @@ import { embeddingConfig } from "@/lib/search/openai";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 
-const MAX_BYTES = 2048;
+const MAX_BYTES = 16_384;
 const headers = { "Cache-Control": "private, no-store" };
 
 function failure(status: number, error: string) {
@@ -63,8 +63,8 @@ export async function POST(request: NextRequest) {
   try {
     let demoId: string | undefined;
     let retryAfter: number;
-    if (isSupabaseConfigured()) {
-      const client = await createClient();
+    const client = isSupabaseConfigured() ? await createClient() : null;
+    if (client) {
       const { data: session } = await client.auth.getClaims();
       if (!session?.claims.sub || session.claims.is_anonymous) return failure(401, "Sign in to ask Pulse.");
       const { data, error } = await client.rpc("reserve_ask_pulse", {});
@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
     }
 
     const config = demoId ? null : embeddingConfig();
-    const evidence = await retrieveEvidence(question, config);
+    const evidence = await retrieveEvidence(question, config, client);
     const answer = await answerQuestion(question, evidence, config);
     const response = NextResponse.json(answer, { headers });
     if (demoId) {

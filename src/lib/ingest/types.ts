@@ -12,7 +12,10 @@ export interface FeedConfig {
   lastModified: string | null;
 }
 
-export type ArticleInsert = Database["public"]["Tables"]["articles"]["Insert"];
+export type ArticleInsert = Database["public"]["Tables"]["articles"]["Insert"] & {
+  /** Feed text for Ask Pulse, kept out of the public article and timeline. */
+  passages: string[];
+};
 export type FeedUpdate = Database["public"]["Tables"]["feeds"]["Update"];
 
 /** The fields trend detection needs from recent articles. */

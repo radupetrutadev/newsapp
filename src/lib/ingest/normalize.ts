@@ -1,3 +1,4 @@
+import { splitPassages } from "@/lib/ask/passages";
 import { categories } from "@/lib/categories";
 import type { ParsedItem } from "./parse";
 import type { ArticleInsert, FeedConfig } from "./types";
@@ -50,12 +51,14 @@ export function decodeEntities(input: string): string {
 
 /** HTML → plain text: drops scripts/styles and tags, decodes entities, collapses whitespace. */
 export function htmlToText(html: string): string {
-  const withoutBlocks = html
-    .replace(/<(script|style|figure|figcaption|iframe)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6])>/gi, " ");
+  const withoutBlocks = stripBlocks(html).replace(/<br\s*\/?>|<\/(p|div|li|h[1-6])>/gi, " ");
   return decodeEntities(withoutBlocks.replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function stripBlocks(html: string) {
+  return html.replace(/<(script|style|figure|figcaption|iframe)\b[\s\S]*?<\/\1>/gi, " ");
 }
 
 // Boilerplate that feeds append to descriptions.
@@ -64,6 +67,18 @@ const trailers = [
   /\s*(Continue reading|Read more|Read the full story|Keep reading)\s*(…|\.{3}|»|→)?\s*$/i,
   /\s*\[(…|\.{3}|&hellip;)\]\s*$/,
 ];
+
+/** Some RSS publishers put their entire story in description. Never fetch the linked page. */
+function feedPassages(item: ParsedItem, title: string, summary: string): string[] {
+  const html = item.content || item.description;
+  if (!html) return [];
+  const paragraphs = stripBlocks(html)
+    .split(/<br\s*\/?>|<\/(?:p|div|li|h[1-6])>|\n\s*\n/gi)
+    .map(htmlToText)
+    .map((text) => trailers.reduce((out, trailer) => out.replace(trailer, ""), text).trim())
+    .filter((text) => text && text !== title && text !== summary);
+  return splitPassages(paragraphs);
+}
 
 /** Plain-text summary, cut at a word boundary. */
 export function summarize(html: string | null, title: string): string {
@@ -214,8 +229,7 @@ function publishedAt(raw: string | null, now: Date): Date | null {
 
 /**
  * Turns a feed item into an `articles` row, or null when it should be skipped
- * (no title or link, or too old). Only the headline, a short summary, an
- * image and the link are stored; readers follow the link for the full story.
+ * (no title or link, or too old). Keep feed text separate from the public article.
  */
 export function normalizeItem(item: ParsedItem, feed: FeedConfig, now: Date): ArticleInsert | null {
   const url = normalizeUrl(item.link, feed.url);
@@ -238,6 +252,7 @@ export function normalizeItem(item: ParsedItem, feed: FeedConfig, now: Date): Ar
     source_id: feed.sourceId,
     title,
     summary,
+    passages: feedPassages(item, title, summary),
     body: [],
     image_url: image,
     video_url: normalizeMediaUrl(item.videoUrl, url),

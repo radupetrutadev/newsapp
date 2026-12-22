@@ -275,6 +275,10 @@ export function useEngagementStatus(): EngagementStatus {
   return useEngagementState().status;
 }
 
+export function useEngagementUserId(): string | null {
+  return useEngagementState().userId;
+}
+
 /** [isActive, toggle] for one item in one list. `toggle` returns false if nothing changed. */
 export function useToggle(list: EngagementList, id: string): [boolean, () => boolean] {
   const { lists } = useEngagementState();

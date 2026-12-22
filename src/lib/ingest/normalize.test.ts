@@ -107,6 +107,20 @@ describe("normalizeItem", () => {
     expect(row?.summary).toBe("Heat pumps and batteries are reshaping demand.");
     expect(row?.tags).toEqual(["Energy", "Grid"]);
     expect(row?.read_time_minutes).toBe(4);
+    expect(row?.passages.length).toBeGreaterThan(1);
+    expect(row?.passages.every((text) => text.length <= 640)).toBe(true);
+    expect(row?.body).toEqual([]);
+  });
+
+  it("keeps clean feed passages without boilerplate or duplicated summaries", () => {
+    const item = { ...items("bbc-style.xml")[0],
+      description: "Overview.",
+      content: "<p>Overview.</p><script>hidden</script><p>A &amp; B.</p><p>More details.</p><p>Continue reading...</p>",
+    };
+    expect(normalizeItem(item, feed, NOW)?.passages).toEqual(["A & B.", "More details."]);
+    expect(normalizeItem(items("verge-style.atom")[0], feed, NOW)?.passages).toEqual([]);
+    expect(normalizeItem({ ...item, content: null, description: "<p>" + "Long. ".repeat(110) + "</p>Final fact." }, feed, NOW)
+      ?.passages.at(-1)).toBe("Final fact.");
   });
 
   it("keeps HTTPS videos and flags sensitive media", () => {
